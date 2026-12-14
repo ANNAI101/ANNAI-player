@@ -1,0 +1,1012 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>放心 · 胶片海报</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #e7e5e0;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+  canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<script id="stage-src">
+window.__stagePanel = {
+  title: '放心',
+  hint: '16mm 胶片质感瘦高排版：仅沉重底鼓触发中心震动，支持多套调色板、自定义取色与字尾变色。',
+  items: [
+    { key: 'shake', label: '是否震动', type: 'switch', def: true },
+    { key: 'paletteMode', label: '调色板', type: 'select', def: 'cover', options: [
+      { v: 'cover', t: '封面取色' },
+      { v: 'vermilion', t: '朱砂暖纸' },
+      { v: 'cobalt', t: '钴蓝冷雾' },
+      { v: 'emerald', t: '松烟青纸' },
+      { v: 'noir', t: '暗夜银版' },
+      { v: 'custom', t: '自定义调色板' }
+    ] },
+    { key: 'customAccent', label: '强调色', type: 'color', def: '#c4442e' },
+    { key: 'customBg', label: '纸张底色', type: 'color', def: '#e7e5e0' },
+    { key: 'tailTint', label: '字尾变色', type: 'switch', def: true }
+  ]
+};
+
+(function () {
+  'use strict';
+
+  var isMobile = window.matchMedia && window.matchMedia('(max-width: 700px)').matches;
+  var glCanvas = document.getElementById('gl');
+  var gl = null;
+  var ctx2d = null;
+  var use2DFallback = false;
+
+  try {
+    gl = glCanvas.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: false });
+  } catch (e) {
+    gl = null;
+  }
+
+  /* Offscreen high-DPI lyric canvas */
+  var textCanvas = document.createElement('canvas');
+  var tctx = textCanvas.getContext('2d');
+
+  /* Offscreen cover image sampler (supports data:/blob:/https via <img>) */
+  var coverImg = new Image();
+  coverImg.crossOrigin = 'Anonymous';
+  var coverCanvas = document.createElement('canvas');
+  coverCanvas.width = 24;
+  coverCanvas.height = 24;
+  var cctx = coverCanvas.getContext('2d');
+
+  /* Settings */
+  var CFG = {
+    shake: true,
+    paletteMode: 'cover',
+    customAccent: '#c4442e',
+    customBg: '#e7e5e0',
+    tailTint: true
+  };
+
+  /* Memory state */
+  var lines = [];
+  var lineMeta = [];
+  var activeIdx = -1;
+
+  var playTime = 0;
+  var isPlaying = false;
+
+  /* Cover-extracted accent + active resolved palette */
+  var coverAccentRGB = [196, 68, 46];
+  var activePalette = null;
+
+  var PRESET_PALETTES = {
+    vermilion: { bg: [234, 230, 222], accent: [200, 60, 40], tail: [42, 86, 152] },
+    cobalt:    { bg: [226, 231, 238], accent: [31, 82, 180], tail: [186, 62, 48] },
+    emerald:   { bg: [227, 232, 225], accent: [31, 107, 75], tail: [168, 86, 36] },
+    noir:      { bg: [20, 21, 25],    accent: [235, 94, 61], tail: [122, 168, 240] }
+  };
+
+  /* Audio & Heavy-Kick Envelope System */
+  var bass = 0, mid = 0, treble = 0, level = 0;
+  var kickImp = 0;        /* Sharp heavy kick transient impulse [0..1.5] */
+  var springPos = 0;      /* Center-origin radial spring displacement */
+  var springVel = 0;      /* Center-origin radial spring velocity */
+  var shockWave = 1.0;    /* Expanding radial shock ring [0..1] */
+  var kickPolarity = 1;   /* Alternating micro-torsion direction */
+  var kickCounter = 0;
+  var lastHeavyKickAt = -1000;
+
+  var vw = window.innerWidth;
+  var vh = window.innerHeight;
+  var dpr = Math.min(isMobile ? 1.5 : 2, window.devicePixelRatio || 1);
+
+  function lerp(a, b, k) { return a + (b - a) * k; }
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+  function num(v, d) { var n = Number(v); return isFinite(n) ? n : d; }
+
+  function rgbToHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b);
+    var h = 0, s = 0, l = (max + min) / 2;
+    if (max !== min) {
+      var d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      switch (max) {
+        case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+        case g: h = (b - r) / d + 2; break;
+        case b: h = (r - g) / d + 4; break;
+      }
+      h /= 6;
+    }
+    return [h, s, l];
+  }
+
+  function hslToRgb(h, s, l) {
+    h = ((h % 1) + 1) % 1;
+    s = clamp(s, 0, 1);
+    l = clamp(l, 0, 1);
+    var r, g, b;
+    if (s === 0) {
+      r = g = b = l;
+    } else {
+      function hue2rgb(p, q, t) {
+        if (t < 0) t += 1;
+        if (t > 1) t -= 1;
+        if (t < 1 / 6) return p + (q - p) * 6 * t;
+        if (t < 1 / 2) return q;
+        if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+        return p;
+      }
+      var q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      var p = 2 * l - q;
+      r = hue2rgb(p, q, h + 1 / 3);
+      g = hue2rgb(p, q, h);
+      b = hue2rgb(p, q, h - 1 / 3);
+    }
+    return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+  }
+
+  function hexToRgb(hex, fallback) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return fallback.slice();
+    var v = parseInt(m[1], 16);
+    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  }
+
+  function rgbLum(rgb) {
+    return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+  }
+
+  function buildPaletteFromPair(bgRgb, accentRgb, explicitTail) {
+    var isDark = rgbLum(bgRgb) < 0.42;
+    var hsl = rgbToHsl(accentRgb[0], accentRgb[1], accentRgb[2]);
+    var h = hsl[0];
+    var s = clamp(hsl[1] * 1.2, 0.54, 0.92);
+    var l = isDark
+      ? clamp(hsl[2] < 0.5 ? hsl[2] + 0.22 : hsl[2], 0.56, 0.74)
+      : clamp(hsl[2] * 0.78, 0.32, 0.46);
+
+    var c1 = hslToRgb(h, s, l);
+    var c2 = hslToRgb(h + 0.075, clamp(s * 0.92, 0.50, 0.90), clamp(l + (isDark ? 0.04 : 0.03), isDark ? 0.54 : 0.33, isDark ? 0.76 : 0.48));
+    var c3 = hslToRgb(h - 0.075, clamp(s * 1.05, 0.54, 0.94), clamp(l - (isDark ? 0.03 : 0.03), isDark ? 0.52 : 0.30, isDark ? 0.72 : 0.44));
+
+    var tailRgb;
+    if (explicitTail) {
+      var th = rgbToHsl(explicitTail[0], explicitTail[1], explicitTail[2]);
+      tailRgb = hslToRgb(th[0], clamp(th[1], 0.52, 0.92), isDark ? clamp(th[2], 0.58, 0.76) : clamp(th[2], 0.34, 0.48));
+    } else {
+      tailRgb = hslToRgb(h + 0.38, clamp(s * 0.96, 0.55, 0.92), isDark ? clamp(l + 0.04, 0.58, 0.76) : clamp(l, 0.34, 0.48));
+    }
+
+    var paperLight, mistGrey;
+    if (isDark) {
+      paperLight = [
+        clamp(bgRgb[0] / 255 * 1.18 + 0.035, 0.05, 0.42),
+        clamp(bgRgb[1] / 255 * 1.18 + 0.035, 0.05, 0.42),
+        clamp(bgRgb[2] / 255 * 1.18 + 0.035, 0.05, 0.42)
+      ];
+      mistGrey = [
+        clamp(bgRgb[0] / 255 * 0.78, 0.02, 0.32),
+        clamp(bgRgb[1] / 255 * 0.78, 0.02, 0.32),
+        clamp(bgRgb[2] / 255 * 0.78, 0.02, 0.32)
+      ];
+    } else {
+      paperLight = [
+        clamp(bgRgb[0] / 255 * 1.015, 0.45, 0.96),
+        clamp(bgRgb[1] / 255 * 1.015, 0.45, 0.96),
+        clamp(bgRgb[2] / 255 * 1.015, 0.45, 0.96)
+      ];
+      mistGrey = [
+        clamp(bgRgb[0] / 255 * 0.89, 0.36, 0.88),
+        clamp(bgRgb[1] / 255 * 0.89, 0.36, 0.88),
+        clamp(bgRgb[2] / 255 * 0.89, 0.36, 0.88)
+      ];
+    }
+
+    return {
+      isDark: isDark,
+      bgHex: '#' + bgRgb.map(function (n) { return clamp(Math.round(n), 0, 255).toString(16).padStart(2, '0'); }).join(''),
+      paperLight: paperLight,
+      mistGrey: mistGrey,
+      accentNorm: [c1[0] / 255, c1[1] / 255, c1[2] / 255],
+      bodyInk: isDark ? [242, 240, 235] : [24, 25, 28],
+      unsungInk: isDark ? [146, 148, 156] : [72, 74, 78],
+      inks: [c1, c2, c3],
+      tail: tailRgb
+    };
+  }
+
+  function resolvePalette() {
+    var mode = CFG.paletteMode;
+    if (mode === 'custom') {
+      var cBg = hexToRgb(CFG.customBg, [231, 229, 224]);
+      var cAcc = hexToRgb(CFG.customAccent, [196, 68, 46]);
+      activePalette = buildPaletteFromPair(cBg, cAcc, null);
+    } else if (PRESET_PALETTES[mode]) {
+      var p = PRESET_PALETTES[mode];
+      activePalette = buildPaletteFromPair(p.bg, p.accent, p.tail);
+    } else {
+      activePalette = buildPaletteFromPair([231, 229, 224], coverAccentRGB, null);
+    }
+    try { document.body.style.background = activePalette.bgHex; } catch (e) {}
+  }
+
+  resolvePalette();
+
+  coverImg.onload = function () {
+    try {
+      cctx.clearRect(0, 0, 24, 24);
+      cctx.drawImage(coverImg, 0, 0, 24, 24);
+      var data = cctx.getImageData(0, 0, 24, 24).data;
+      var bestScore = -1;
+      var bestRGB = coverAccentRGB.slice();
+      for (var i = 0; i < data.length; i += 4) {
+        var r = data[i], g = data[i + 1], b = data[i + 2];
+        var hsl = rgbToHsl(r, g, b);
+        var score = hsl[1] * (1.0 - Math.abs(hsl[2] - 0.5) * 1.3);
+        if (score > bestScore && hsl[2] > 0.12 && hsl[2] < 0.88) {
+          bestScore = score;
+          bestRGB = [r, g, b];
+        }
+      }
+      if (bestScore > 0.12) {
+        coverAccentRGB = bestRGB;
+        if (CFG.paletteMode === 'cover') resolvePalette();
+      }
+    } catch (err) {
+      /* Fallback gracefully to payload.accent */
+    }
+  };
+
+  /* 仅沉重底鼓才触发中心扩散震动 */
+  function fireHeavyKickShock(strength) {
+    if (!CFG.shake) return;
+    var nowMs = performance.now();
+    if (nowMs - lastHeavyKickAt < 200) return;
+    lastHeavyKickAt = nowMs;
+
+    var s = clamp(strength, 0.45, 1.40);
+    kickImp = Math.max(kickImp, s);
+    springVel += s * 22.0;
+    shockWave = 0.0;
+    kickCounter++;
+    kickPolarity = (kickCounter % 2 === 0) ? 1 : -1;
+  }
+
+  function hashSeed(str) {
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function makeRng(seed) {
+    var s = seed || 123456789;
+    return function () {
+      s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  }
+
+  /* Split lyric sentence into 2 or 3 balanced editorial lines */
+  function splitIntoPosterLines(text) {
+    var clean = (text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [''];
+
+    if (text.indexOf('\n') !== -1) {
+      var manual = text.split(/\n+/).map(function (s) { return s.trim(); }).filter(Boolean);
+      if (manual.length >= 2 && manual.length <= 3) return manual;
+    }
+
+    var hasCJK = /[\u4e00-\u9fa5\u3040-\u30ff\uac00-\ud7af]/.test(clean);
+    var tokens = [];
+    if (hasCJK) {
+      var re = /[a-zA-Z0-9'’-]+|[^\s]/g;
+      var m;
+      while ((m = re.exec(clean)) !== null) {
+        tokens.push({ str: m[0], spaceAfter: false });
+      }
+      for (var i = 0; i < tokens.length - 1; i++) {
+        if (/^[a-zA-Z0-9]/.test(tokens[i].str) && /^[a-zA-Z0-9]/.test(tokens[i + 1].str)) {
+          tokens[i].spaceAfter = true;
+        }
+      }
+    } else {
+      var words = clean.split(' ');
+      for (var w = 0; w < words.length; w++) {
+        tokens.push({ str: words[w], spaceAfter: w < words.length - 1 });
+      }
+    }
+
+    var totalLen = clean.length;
+    if (totalLen <= 4) return [clean];
+
+    var targetRows = (totalLen >= 13 || tokens.length >= 9) ? 3 : 2;
+    if (tokens.length < targetRows) targetRows = tokens.length;
+
+    var rows = [];
+    var avgLen = totalLen / targetRows;
+    var curRow = '';
+    var curLen = 0;
+
+    for (var t = 0; t < tokens.length; t++) {
+      var tk = tokens[t];
+      var addStr = tk.str + (tk.spaceAfter ? ' ' : '');
+      var isPunct = /^[，。、！？；：,.!?;:）】》」』”’]/.test(tk.str);
+
+      if (rows.length < targetRows - 1 && curLen > 0 && !isPunct && (curLen + tk.str.length * 0.5 > avgLen)) {
+        rows.push(curRow.trim());
+        curRow = addStr;
+        curLen = addStr.length;
+      } else {
+        curRow += addStr;
+        curLen += addStr.length;
+      }
+    }
+    if (curRow.trim()) rows.push(curRow.trim());
+    return rows.slice(0, 3);
+  }
+
+  /* Build per-character YRC schedule, keyword highlights, and trailing-character marker (字尾变色) */
+  var PUNCT_SPACE_RE = /[\s，。、！？；：,.!?;:()（）「」『』"'~—…]/;
+
+  function prepareLineMeta(lineObj, index) {
+    var text = (lineObj.text || '').trim();
+    var startT = lineObj.t || 0;
+    var nextT = (index + 1 < lines.length) ? lines[index + 1].t : (startT + (lineObj.dur || 3.5));
+    var dur = lineObj.dur && lineObj.dur > 0.1 ? lineObj.dur : Math.max(0.8, nextT - startT);
+
+    var yrcChars = [];
+    var hasNativeYRC = Array.isArray(lineObj.chars) && lineObj.chars.length > 0;
+
+    if (hasNativeYRC) {
+      for (var i = 0; i < lineObj.chars.length; i++) {
+        var item = lineObj.chars[i];
+        var ct = typeof item.t === 'number' ? item.t : startT;
+        var nextCt = (i + 1 < lineObj.chars.length && typeof lineObj.chars[i + 1].t === 'number')
+          ? lineObj.chars[i + 1].t
+          : (startT + dur);
+        yrcChars.push({
+          c: item.c || '',
+          t: ct,
+          dur: Math.max(0.08, nextCt - ct),
+          accentIdx: -1,
+          isTail: false
+        });
+      }
+    } else {
+      var rawChars = Array.from(text);
+      var n = rawChars.length || 1;
+      var activeSpan = dur * 0.86;
+      var step = activeSpan / n;
+      for (var j = 0; j < rawChars.length; j++) {
+        yrcChars.push({
+          c: rawChars[j],
+          t: startT + j * step,
+          dur: Math.max(0.14, step * 1.45),
+          accentIdx: -1,
+          isTail: false
+        });
+      }
+    }
+
+    /* 标记句尾字（字尾变色）：跳过末尾标点，取末 1~2 字（英文取末尾单词） */
+    var validIndices = [];
+    for (var k = 0; k < yrcChars.length; k++) {
+      if (!PUNCT_SPACE_RE.test(yrcChars[k].c)) {
+        validIndices.push(k);
+      }
+    }
+    var tailSet = {};
+    if (validIndices.length > 0) {
+      var lastValid = validIndices[validIndices.length - 1];
+      if (/^[a-zA-Z0-9'’-]+$/.test(yrcChars[lastValid].c)) {
+        for (var lw = lastValid; lw >= 0; lw--) {
+          if (PUNCT_SPACE_RE.test(yrcChars[lw].c)) break;
+          if (!/^[a-zA-Z0-9'’-]+$/.test(yrcChars[lw].c)) break;
+          yrcChars[lw].isTail = true;
+          tailSet[lw] = true;
+        }
+      } else {
+        var tailCount = validIndices.length >= 6 ? 2 : 1;
+        for (var tc = 0; tc < tailCount; tc++) {
+          var tPos = validIndices[validIndices.length - 1 - tc];
+          if (tPos !== undefined) {
+            yrcChars[tPos].isTail = true;
+            tailSet[tPos] = true;
+          }
+        }
+      }
+    }
+
+    var bodyValid = validIndices.filter(function (idx) { return !tailSet[idx]; });
+    var rng = makeRng(hashSeed(text + '_' + index));
+    if (bodyValid.length > 0) {
+      var highlightQuota = Math.max(1, Math.min(3, Math.round(bodyValid.length * 0.22)));
+      var picked = 0;
+      var guard = 0;
+      while (picked < highlightQuota && guard < 40) {
+        guard++;
+        var pickPos = bodyValid[Math.floor(rng() * bodyValid.length)];
+        if (yrcChars[pickPos].accentIdx === -1) {
+          var colorSlot = Math.floor(rng() * 3);
+          yrcChars[pickPos].accentIdx = colorSlot;
+          picked++;
+          if (picked < highlightQuota && pickPos + 1 < yrcChars.length && !tailSet[pickPos + 1] && rng() > 0.42) {
+            if (!PUNCT_SPACE_RE.test(yrcChars[pickPos + 1].c) && yrcChars[pickPos + 1].accentIdx === -1) {
+              yrcChars[pickPos + 1].accentIdx = colorSlot;
+              picked++;
+            }
+          }
+        }
+      }
+    }
+
+    var rows = splitIntoPosterLines(text);
+    var rowCharSlices = [];
+    var cursor = 0;
+    for (var r = 0; r < rows.length; r++) {
+      var rChars = Array.from(rows[r]);
+      var slice = [];
+      for (var rc = 0; rc < rChars.length; rc++) {
+        while (cursor < yrcChars.length && yrcChars[cursor].c === ' ' && rChars[rc] !== ' ') {
+          cursor++;
+        }
+        if (cursor < yrcChars.length) {
+          slice.push(yrcChars[cursor]);
+          cursor++;
+        } else {
+          slice.push({ c: rChars[rc], t: startT, dur: dur, accentIdx: -1, isTail: false });
+        }
+      }
+      rowCharSlices.push(slice);
+    }
+
+    return {
+      rows: rows,
+      rowSlices: rowCharSlices,
+      startT: startT,
+      dur: dur,
+      isChorus: dur > 3.2 && text.length >= 6
+    };
+  }
+
+  /* WebGL Shader */
+  var vsSource = [
+    'attribute vec2 a_pos;',
+    'varying vec2 v_uv;',
+    'void main() {',
+    '  v_uv = a_pos * 0.5 + 0.5;',
+    '  gl_Position = vec4(a_pos, 0.0, 1.0);',
+    '}'
+  ].join('\n');
+
+  var fsSource = [
+    'precision highp float;',
+    'varying vec2 v_uv;',
+    'uniform sampler2D u_tex;',
+    'uniform vec2 u_res;',
+    'uniform float u_time;',
+    'uniform float u_shake;',
+    'uniform float u_kick;',
+    'uniform float u_spring;',
+    'uniform float u_shock;',
+    'uniform float u_polarity;',
+    'uniform float u_bass;',
+    'uniform float u_mid;',
+    'uniform float u_treble;',
+    'uniform vec3 u_accent;',
+    'uniform vec3 u_paperLight;',
+    'uniform vec3 u_mistGrey;',
+    'uniform float u_isDark;',
+    '',
+    'float hash12(vec2 p) {',
+    '  vec3 p3 = fract(vec3(p.xyx) * 0.1031);',
+    '  p3 += dot(p3, p3.yzx + 33.33);',
+    '  return fract((p3.x + p3.y) * p3.z);',
+    '}',
+    '',
+    'float vnoise(vec2 p) {',
+    '  vec2 i = floor(p);',
+    '  vec2 f = fract(p);',
+    '  vec2 u = f * f * (3.0 - 2.0 * f);',
+    '  return mix(',
+    '    mix(hash12(i + vec2(0.0, 0.0)), hash12(i + vec2(1.0, 0.0)), u.x),',
+    '    mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),',
+    '    u.y',
+    '  );',
+    '}',
+    '',
+    'float fbm(vec2 p) {',
+    '  float v = 0.0;',
+    '  float a = 0.5;',
+    '  mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);',
+    '  for (int i = 0; i < 3; i++) {',
+    '    v += a * vnoise(p);',
+    '    p = rot * p * 2.03;',
+    '    a *= 0.5;',
+    '  }',
+    '  return v;',
+    '}',
+    '',
+    'void main() {',
+    '  vec2 uv = v_uv;',
+    '  float aspect = u_res.x / max(u_res.y, 1.0);',
+    '  vec2 center = vec2(0.5, 0.5);',
+    '  vec2 delta = uv - center;',
+    '  vec2 aspectDelta = vec2(delta.x * aspect, delta.y);',
+    '  float dist = length(aspectDelta);',
+    '  vec2 radialDir = dist > 0.0001 ? normalize(aspectDelta) : vec2(0.0);',
+    '  float sh = step(0.5, u_shake);',
+    '',
+    '  // 1. Center-origin radial heavy-kick shockwave & elastic spring expansion',
+    '  float waveRadius = u_shock * 0.88;',
+    '  float waveCrest = exp(-pow((dist - waveRadius) * 8.0, 2.0)) * u_kick * sh;',
+    '  float corePunch = exp(-dist * 2.6) * u_spring * 0.064 * sh;',
+    '  float radialPush = corePunch + waveCrest * 0.038;',
+    '  vec2 shockOffset = (radialDir / vec2(aspect, 1.0)) * radialPush;',
+    '',
+    '  float ang = u_polarity * u_spring * 0.015 * exp(-dist * 1.5) * sh;',
+    '  float ca = cos(ang), sa = sin(ang);',
+    '  vec2 rotDelta = mat2(ca, -sa, sa, ca) * delta;',
+    '',
+    '  // 2. Gentle continuous liquid turbulent displacement',
+    '  vec2 flowCoord = uv * vec2(3.1 * aspect, 3.1) + vec2(u_time * 0.28, -u_time * 0.22);',
+    '  float nx = fbm(flowCoord) - 0.5;',
+    '  float ny = fbm(flowCoord + vec2(4.7, 9.2)) - 0.5;',
+    '  float turbAmp = 0.0036 + u_mid * 0.0028 + u_kick * 0.0062 * sh;',
+    '  vec2 turbOffset = vec2(nx, ny) * turbAmp;',
+    '',
+    '  // Elastic zoom ONLY from heavy kick spring (never from light bass/beat)',
+    '  float zoom = 1.0 - (u_spring * 0.052 * sh);',
+    '  vec2 sampleUV = center + rotDelta * zoom - shockOffset + turbOffset;',
+    '',
+    '  // 3. Subtle optical chromatic split on heavy kick transient',
+    '  float caShift = (u_kick * 0.0072 + waveCrest * 0.0054) * (0.3 + dist) * sh;',
+    '  vec2 caVec = (radialDir / vec2(aspect, 1.0)) * caShift;',
+    '  vec4 texR = texture2D(u_tex, sampleUV + caVec);',
+    '  vec4 texG = texture2D(u_tex, sampleUV);',
+    '  vec4 texB = texture2D(u_tex, sampleUV - caVec);',
+    '  vec3 lyricCol = vec3(texR.r, texG.g, texB.b);',
+    '  float lyricAlpha = clamp(max(max(texR.a, texG.a), texB.a), 0.0, 1.0);',
+    '',
+    '  // 4. Hazy 16mm Film Grain Backdrop driven by active palette',
+    '  float fog1 = fbm(uv * vec2(2.0 * aspect, 2.0) + vec2(u_time * 0.045, u_time * 0.03));',
+    '  float fog2 = fbm(uv * vec2(4.6 * aspect, 4.6) - vec2(u_time * 0.04, -u_time * 0.055));',
+    '  float haze = mix(fog1, fog2, 0.46);',
+    '',
+    '  vec3 mistTinted = mix(u_mistGrey, u_accent, u_isDark > 0.5 ? 0.10 : 0.08);',
+    '  vec3 bg = mix(u_paperLight, mistTinted, haze * (0.68 + u_bass * 0.20));',
+    '',
+    '  float centerBloom = exp(-dist * 2.5) * (u_kick * 0.070 * sh + u_bass * 0.015);',
+    '  float ringShade = waveCrest * 0.045;',
+    '  bg += vec3(centerBloom) - vec3(ringShade);',
+    '',
+    '  float frameSeed = floor(u_time * 24.0);',
+    '  float g1 = hash12(gl_FragCoord.xy + vec2(frameSeed * 17.3, frameSeed * 29.1));',
+    '  float g2 = hash12(gl_FragCoord.xy * 0.5 + vec2(frameSeed * 41.7, 11.3));',
+    '  float grain = ((g1 + g2) * 0.5 - 0.5) * (0.062 + u_treble * 0.026);',
+    '  bg += vec3(grain);',
+    '',
+    '  float vig = smoothstep(1.22, 0.30, dist);',
+    '  bg *= mix(0.87, 1.01, vig);',
+    '',
+    '  vec3 finalCol = mix(bg, lyricCol + grain * 0.20, lyricAlpha);',
+    '  gl_FragColor = vec4(clamp(finalCol, 0.0, 1.0), 1.0);',
+    '}'
+  ].join('\n');
+
+  var prog = null, posLoc = -1, lyricTex = null;
+  var uTex = null, uRes = null, uTime = null, uShake = null, uKick = null, uSpring = null;
+  var uShock = null, uPolarity = null, uBass = null, uMid = null, uTreble = null;
+  var uAccent = null, uPaperLight = null, uMistGrey = null, uIsDark = null;
+
+  function initWebGL() {
+    if (!gl) return false;
+    function compileShader(type, src) {
+      var s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        try { console.warn('[688] shader:', gl.getShaderInfoLog(s)); } catch (e) {}
+        gl.deleteShader(s);
+        return null;
+      }
+      return s;
+    }
+    var vs = compileShader(gl.VERTEX_SHADER, vsSource);
+    var fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
+    if (!vs || !fs) return false;
+
+    prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+    gl.useProgram(prog);
+
+    var quadBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      -1, -1, 1, -1, -1, 1,
+      -1,  1, 1, -1,  1, 1
+    ]), gl.STATIC_DRAW);
+
+    posLoc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+    uTex = gl.getUniformLocation(prog, 'u_tex');
+    uRes = gl.getUniformLocation(prog, 'u_res');
+    uTime = gl.getUniformLocation(prog, 'u_time');
+    uShake = gl.getUniformLocation(prog, 'u_shake');
+    uKick = gl.getUniformLocation(prog, 'u_kick');
+    uSpring = gl.getUniformLocation(prog, 'u_spring');
+    uShock = gl.getUniformLocation(prog, 'u_shock');
+    uPolarity = gl.getUniformLocation(prog, 'u_polarity');
+    uBass = gl.getUniformLocation(prog, 'u_bass');
+    uMid = gl.getUniformLocation(prog, 'u_mid');
+    uTreble = gl.getUniformLocation(prog, 'u_treble');
+    uAccent = gl.getUniformLocation(prog, 'u_accent');
+    uPaperLight = gl.getUniformLocation(prog, 'u_paperLight');
+    uMistGrey = gl.getUniformLocation(prog, 'u_mistGrey');
+    uIsDark = gl.getUniformLocation(prog, 'u_isDark');
+
+    lyricTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, lyricTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    return true;
+  }
+
+  if (!initWebGL()) {
+    use2DFallback = true;
+    try { ctx2d = glCanvas.getContext('2d', { alpha: false }); } catch (e) { ctx2d = null; }
+  }
+
+  function resize() {
+    vw = window.innerWidth;
+    vh = window.innerHeight;
+    isMobile = vw <= 700;
+    dpr = Math.min(isMobile ? 1.5 : 2, window.devicePixelRatio || 1);
+
+    glCanvas.width = Math.max(2, Math.round(vw * dpr));
+    glCanvas.height = Math.max(2, Math.round(vh * dpr));
+    if (gl && !use2DFallback) gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+
+    textCanvas.width = glCanvas.width;
+    textCanvas.height = glCanvas.height;
+    tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function findLineIndex(t) {
+    for (var i = lines.length - 1; i >= 0; i--) {
+      if (t >= lines[i].t) return i;
+    }
+    return -1;
+  }
+
+  /* Render crisp slender 2/3-row ink typography with YRC progression, palette & tail coloring */
+  function renderLyricsToCanvas(nowT) {
+    tctx.clearRect(0, 0, vw, vh);
+    if (activeIdx < 0 || !lineMeta[activeIdx]) return;
+
+    var meta = lineMeta[activeIdx];
+    var rows = meta.rows;
+    var rowSlices = meta.rowSlices;
+    var rowCount = rows.length;
+    if (rowCount === 0) return;
+
+    var elapsed = Math.max(0, nowT - meta.startT);
+    var remain = Math.max(0, (meta.startT + meta.dur) - nowT);
+    var enterT = clamp(elapsed / 0.34, 0, 1);
+    var enterEase = 1 - Math.pow(1 - enterT, 3);
+    var exitT = remain < 0.26 ? clamp(remain / 0.26, 0, 1) : 1.0;
+    var globalAlpha = enterEase * exitT;
+    if (globalAlpha <= 0.005) return;
+
+    var pal = activePalette;
+    var drumExpand = CFG.shake ? Math.max(0, springPos) : 0;
+    var scaleX = (isMobile ? 0.65 : 0.61) * (1 + drumExpand * 0.052);
+    var scaleY = (isMobile ? 1.28 : 1.36) * (1 + drumExpand * 0.062);
+
+    var safeW = vw * (isMobile ? 0.84 : 0.80);
+    var safeH = vh * 0.72;
+
+    var baseSize = isMobile
+      ? Math.min(vw * 0.118, vh * (rowCount === 3 ? 0.080 : 0.098))
+      : Math.min(vw * 0.072, vh * (rowCount === 3 ? 0.095 : 0.118));
+
+    if (meta.isChorus) baseSize *= 1.06;
+
+    var fontSize = baseSize;
+    var minSize = Math.max(20, baseSize * 0.58);
+
+    while (fontSize > minSize) {
+      tctx.font = "400 " + fontSize + "px 'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Helvetica Neue',sans-serif";
+      var widest = 0;
+      for (var r = 0; r < rows.length; r++) {
+        var w = tctx.measureText(rows[r]).width * scaleX;
+        if (w > widest) widest = w;
+      }
+      var totalBlockH = rowCount * fontSize * scaleY * 1.18;
+      if (widest <= safeW && totalBlockH <= safeH) break;
+      fontSize -= 2;
+    }
+
+    tctx.font = "400 " + fontSize + "px 'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Helvetica Neue',sans-serif";
+    tctx.textBaseline = 'middle';
+    tctx.textAlign = 'left';
+
+    var extraTracking = (1 - enterEase) * 14 + mid * 2.0 + drumExpand * 7.5;
+    var lineHeight = fontSize * scaleY * (1.18 + drumExpand * 0.09);
+    var startY = vh * 0.5 - ((rowCount - 1) * lineHeight) * 0.5 + (1 - enterEase) * 14;
+
+    var bodyInk = pal.bodyInk;
+    var unsungInk = pal.unsungInk;
+    var tailCol = pal.tail;
+
+    for (var rowIdx = 0; rowIdx < rowCount; rowIdx++) {
+      var chars = rowSlices[rowIdx];
+      if (!chars || chars.length === 0) continue;
+
+      var charWidths = [];
+      var rawRowWidth = 0;
+      for (var c = 0; c < chars.length; c++) {
+        var cw = tctx.measureText(chars[c].c).width;
+        charWidths.push(cw);
+        rawRowWidth += cw + (c < chars.length - 1 ? extraTracking : 0);
+      }
+
+      var rowStagger = (rowIdx - (rowCount - 1) * 0.5) * (1 - enterEase) * 24;
+      var rowCenterY = startY + rowIdx * lineHeight;
+
+      tctx.save();
+      tctx.translate(vw * 0.5 + rowStagger, rowCenterY);
+      tctx.scale(scaleX, scaleY);
+
+      var penX = -rawRowWidth * 0.5;
+
+      for (var i = 0; i < chars.length; i++) {
+        var chObj = chars[i];
+        var cw2 = charWidths[i];
+
+        var charProg = clamp((nowT - chObj.t) / chObj.dur, 0, 1);
+        var act = charProg * (2 - charProg);
+
+        var charAlpha = globalAlpha * (0.26 + 0.74 * act);
+        var charLiftY = (1 - act) * 4.0 - (act > 0 && act < 1 ? Math.sin(act * Math.PI) * 2.8 : 0);
+
+        var fillStyle;
+        if (CFG.tailTint && chObj.isTail) {
+          /* 字尾变色：从正文墨色随唱到进度渐变过渡到调色板尾音强调色 */
+          var tr = Math.round(lerp(bodyInk[0], tailCol[0], 0.20 + 0.80 * act));
+          var tg = Math.round(lerp(bodyInk[1], tailCol[1], 0.20 + 0.80 * act));
+          var tb = Math.round(lerp(bodyInk[2], tailCol[2], 0.20 + 0.80 * act));
+          fillStyle = 'rgba(' + tr + ',' + tg + ',' + tb + ',' + charAlpha.toFixed(3) + ')';
+          charLiftY -= (act > 0 && act < 1 ? Math.sin(act * Math.PI) * 1.4 : 0);
+        } else if (chObj.accentIdx >= 0) {
+          var pCol = pal.inks[chObj.accentIdx % pal.inks.length];
+          var cr = Math.round(lerp(unsungInk[0], pCol[0], 0.30 + 0.70 * act));
+          var cg = Math.round(lerp(unsungInk[1], pCol[1], 0.30 + 0.70 * act));
+          var cb = Math.round(lerp(unsungInk[2], pCol[2], 0.30 + 0.70 * act));
+          fillStyle = 'rgba(' + cr + ',' + cg + ',' + cb + ',' + charAlpha.toFixed(3) + ')';
+        } else {
+          fillStyle = 'rgba(' + bodyInk[0] + ',' + bodyInk[1] + ',' + bodyInk[2] + ',' + charAlpha.toFixed(3) + ')';
+        }
+
+        tctx.fillStyle = fillStyle;
+        tctx.fillText(chObj.c, penX, charLiftY);
+
+        penX += cw2 + extraTracking;
+      }
+
+      tctx.restore();
+    }
+  }
+
+  function applySetting(key, value) {
+    if (key === 'shake') {
+      if (typeof value === 'boolean') CFG.shake = value;
+      else if (typeof value === 'number') CFG.shake = !!value;
+      if (!CFG.shake) {
+        kickImp = 0;
+        springPos = 0;
+        springVel = 0;
+        shockWave = 1.0;
+      }
+    } else if (key === 'paletteMode') {
+      var pm = String(value || '');
+      if (pm === 'cover' || pm === 'custom' || PRESET_PALETTES[pm]) {
+        CFG.paletteMode = pm;
+        resolvePalette();
+      }
+    } else if (key === 'customAccent') {
+      if (/^#[0-9a-f]{6}$/i.test(String(value || ''))) {
+        CFG.customAccent = String(value);
+        if (CFG.paletteMode === 'custom') resolvePalette();
+      }
+    } else if (key === 'customBg') {
+      if (/^#[0-9a-f]{6}$/i.test(String(value || ''))) {
+        CFG.customBg = String(value);
+        if (CFG.paletteMode === 'custom') resolvePalette();
+      }
+    } else if (key === 'tailTint') {
+      if (typeof value === 'boolean') CFG.tailTint = value;
+      else if (typeof value === 'number') CFG.tailTint = !!value;
+    }
+  }
+
+  /* Host Message Protocol Handler */
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (!d || d.__c100 !== 1) return;
+    var p = d.payload || {};
+
+    if (d.type === 'init') {
+      if (Array.isArray(p.accent) && p.accent.length >= 3) {
+        coverAccentRGB = [
+          clamp(num(p.accent[0], 196), 0, 255),
+          clamp(num(p.accent[1], 68), 0, 255),
+          clamp(num(p.accent[2], 46), 0, 255)
+        ];
+        if (CFG.paletteMode === 'cover') resolvePalette();
+      }
+      if (p.song && p.song.cover) {
+        coverImg.src = p.song.cover;
+      }
+      lines = (p.lines || []).slice().sort(function (a, b) { return (a.t || 0) - (b.t || 0); });
+      lineMeta = [];
+      for (var i = 0; i < lines.length; i++) {
+        lineMeta.push(prepareLineMeta(lines[i], i));
+      }
+      activeIdx = -1;
+      playTime = 0;
+    } else if (d.type === 'tick') {
+      if (typeof p.time === 'number') {
+        playTime = p.time;
+      }
+      isPlaying = !!p.playing;
+    } else if (d.type === 'kick') {
+      /* 仅沉重的底鼓才会触发震动：要求高能量低频瞬态 */
+      if (!CFG.shake) return;
+      var hasEnergy = (typeof p.energy === 'number');
+      var kEnergy = hasEnergy ? clamp(p.energy, 0, 1) : 0;
+      var kLvl = clamp(num(p.level, 0), 0, 1);
+      var isHeavy = hasEnergy
+        ? (kEnergy >= 0.78 && (bass >= 0.42 || kEnergy >= 0.85))
+        : (kLvl >= 0.82);
+      if (isHeavy) {
+        var norm = hasEnergy ? clamp((kEnergy - 0.75) / 0.25, 0.35, 1.0) : kLvl;
+        fireHeavyKickShock(0.60 + 0.75 * norm);
+      }
+    } else if (d.type === 'live') {
+      bass = lerp(bass, clamp(p.bass || 0, 0, 1), 0.16);
+      mid = lerp(mid, clamp(p.mid || 0, 0, 1), 0.14);
+      treble = lerp(treble, clamp(p.treble || 0, 0, 1), 0.14);
+      level = lerp(level, clamp(p.level || 0, 0, 1), 0.12);
+      if (typeof p.playing === 'boolean') isPlaying = p.playing;
+    } else if (d.type === 'setting') {
+      applySetting(p.key, p.value);
+    }
+  });
+
+  /* Activity + Space forwarding */
+  var lastAct = 0;
+  function postActivity() {
+    var now = performance.now();
+    if (now - lastAct < 140) return;
+    lastAct = now;
+    try { parent.postMessage({ __c100: 1, type: 'activity' }, '*'); } catch (e) {}
+  }
+  window.addEventListener('pointermove', postActivity, { passive: true });
+  window.addEventListener('pointerdown', postActivity, { passive: true });
+  window.addEventListener('touchmove', postActivity, { passive: true });
+  window.addEventListener('wheel', postActivity, { passive: true });
+  window.addEventListener('keydown', function (e) {
+    if (e.code !== 'Space' && e.key !== ' ' && e.key !== 'Spacebar') return;
+    var tag = document.activeElement ? document.activeElement.tagName : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    e.preventDefault();
+    postActivity();
+    try { parent.postMessage({ __c100: 1, type: 'key', payload: { key: 'Space' } }, '*'); } catch (x) {}
+  });
+
+  if (window.parent && window.parent !== window) {
+    window.parent.postMessage({ __c100: 1, type: 'ready' }, '*');
+  }
+
+  var lastFramePerf = performance.now();
+  var visualTime = 0;
+
+  function renderFrame(nowPerf) {
+    var dt = Math.min(0.05, Math.max(0.001, (nowPerf - lastFramePerf) * 0.001));
+    lastFramePerf = nowPerf;
+    visualTime += dt;
+
+    if (CFG.shake) {
+      var stiffness = 220.0;
+      var damping = 15.5;
+      var force = -stiffness * springPos - damping * springVel;
+      springVel += force * dt;
+      springPos += springVel * dt;
+
+      kickImp *= Math.pow(0.03, dt);
+      if (kickImp < 0.001) kickImp = 0;
+      shockWave = clamp(shockWave + dt * 2.4, 0, 1);
+    } else {
+      kickImp = 0;
+      springPos = 0;
+      springVel = 0;
+      shockWave = 1.0;
+    }
+
+    var idleBass = isPlaying ? bass : (0.06 + Math.sin(visualTime * 1.1) * 0.025);
+    var idleMid = isPlaying ? mid : (0.05 + Math.cos(visualTime * 0.9) * 0.02);
+
+    var nextIdx = findLineIndex(playTime);
+    if (nextIdx !== activeIdx) {
+      activeIdx = nextIdx;
+    }
+
+    renderLyricsToCanvas(playTime);
+
+    var pal = activePalette;
+    if (!use2DFallback && gl && prog) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, lyricTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textCanvas);
+
+      gl.uniform1i(uTex, 0);
+      gl.uniform2f(uRes, glCanvas.width, glCanvas.height);
+      gl.uniform1f(uTime, playTime > 0 ? playTime : visualTime);
+      gl.uniform1f(uShake, CFG.shake ? 1.0 : 0.0);
+      gl.uniform1f(uKick, kickImp);
+      gl.uniform1f(uSpring, clamp(springPos, -0.35, 1.5));
+      gl.uniform1f(uShock, shockWave);
+      gl.uniform1f(uPolarity, kickPolarity);
+      gl.uniform1f(uBass, idleBass);
+      gl.uniform1f(uMid, idleMid);
+      gl.uniform1f(uTreble, treble);
+      gl.uniform3f(uAccent, pal.accentNorm[0], pal.accentNorm[1], pal.accentNorm[2]);
+      gl.uniform3f(uPaperLight, pal.paperLight[0], pal.paperLight[1], pal.paperLight[2]);
+      gl.uniform3f(uMistGrey, pal.mistGrey[0], pal.mistGrey[1], pal.mistGrey[2]);
+      gl.uniform1f(uIsDark, pal.isDark ? 1.0 : 0.0);
+
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    } else if (ctx2d) {
+      ctx2d.fillStyle = pal.bgHex;
+      ctx2d.fillRect(0, 0, glCanvas.width, glCanvas.height);
+      ctx2d.drawImage(textCanvas, 0, 0);
+    }
+
+    requestAnimationFrame(renderFrame);
+  }
+
+  requestAnimationFrame(renderFrame);
+})();
+</script>
+</body>
+</html>

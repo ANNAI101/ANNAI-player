@@ -1,0 +1,28 @@
+node_modules
+dist
+dist-ssr
+*.local
+.env
+.env.local
+.DS_Store
+*.log
+.preview
+test-media
+*.tsbuildinfo
+
+# Electron 打包产物与临时目录
+release
+out
+*.exe
+*.msi
+*.dmg
+
+# 账号凭据 / 抓包数据，绝不入库
+cookie*.txt
+*credential*
+*cookies.json
+
+# 本地工具与 IDE 私有状态
+.codely-cli
+.idea
+.vscode
