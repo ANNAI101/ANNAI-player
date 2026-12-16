@@ -316,6 +316,28 @@ export function SlidersIcon(props: IconProps) {
   );
 }
 
+export function FullscreenIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M4 9V6.6A2.6 2.6 0 0 1 6.6 4H9" />
+      <path d="M15 4h2.4A2.6 2.6 0 0 1 20 6.6V9" />
+      <path d="M20 15v2.4a2.6 2.6 0 0 1-2.6 2.6H15" />
+      <path d="M9 20H6.6A2.6 2.6 0 0 1 4 17.4V15" />
+    </svg>
+  );
+}
+
+export function FullscreenExitIcon(props: IconProps) {
+  return (
+    <svg {...base} {...props}>
+      <path d="M9 4v2.4A2.6 2.6 0 0 1 6.4 9H4" />
+      <path d="M20 9h-2.4A2.6 2.6 0 0 1 15 6.4V4" />
+      <path d="M15 20v-2.4a2.6 2.6 0 0 1 2.6-2.6H20" />
+      <path d="M4 15h2.4A2.6 2.6 0 0 1 9 17.6V20" />
+    </svg>
+  );
+}
+
 export function SparkIcon(props: IconProps) {
   return (
     <svg {...base} {...props}>

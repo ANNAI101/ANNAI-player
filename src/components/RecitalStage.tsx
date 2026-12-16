@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { LyricLine, RepeatMode, Track } from '../types';
 import { clamp, formatTime } from '../utils/format';
 import {
+  FullscreenExitIcon,
+  FullscreenIcon,
   HeartIcon,
   MusicIcon,
   MuteIcon,
@@ -201,6 +203,9 @@ interface RecitalDockProps {
   onToggleFavorite: () => void;
   onOpenQueue: () => void;
   onExit: () => void;
+  /** 是否已进入整页全屏，用来切换「全屏 / 缩回」图标 */
+  fullscreen: boolean;
+  onToggleFull: () => void;
 }
 
 export function RecitalDock(props: RecitalDockProps) {
@@ -390,6 +395,19 @@ export function RecitalDock(props: RecitalDockProps) {
               aria-label="音量"
               className="recital-vol hidden w-[74px] lg:block"
             />
+            <button
+              type="button"
+              onClick={props.onToggleFull}
+              title={props.fullscreen ? '退出全屏（F11 / Esc）' : '全屏（F11）'}
+              aria-label={props.fullscreen ? '退出全屏' : '全屏'}
+              className={`${iconBtn} hidden sm:grid`}
+            >
+              {props.fullscreen ? (
+                <FullscreenExitIcon width={17} height={17} />
+              ) : (
+                <FullscreenIcon width={17} height={17} />
+              )}
+            </button>
             <button
               type="button"
               onClick={props.onOpenQueue}

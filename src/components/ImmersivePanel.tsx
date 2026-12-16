@@ -8,6 +8,8 @@ import { SeekBar } from './SeekBar';
 import {
   CheckIcon,
   ChevronIcon,
+  FullscreenExitIcon,
+  FullscreenIcon,
   GripIcon,
   HeartIcon,
   HomeIcon,
@@ -562,6 +564,9 @@ export interface ImmersiveDockProps {
   onSeek: (seconds: number) => void;
   onToggleShuffle: () => void;
   onOpenQueue: () => void;
+  /** 是否已进入整页全屏，用来切换「全屏 / 缩回」图标 */
+  fullscreen: boolean;
+  onToggleFull: () => void;
 }
 
 export function ImmersiveDock(props: ImmersiveDockProps) {
@@ -633,6 +638,19 @@ export function ImmersiveDock(props: ImmersiveDockProps) {
             className="dock-btn rounded-full p-2 text-ink-soft transition hover:text-ink disabled:opacity-30"
           >
             <NextIcon width={15} height={15} />
+          </button>
+          <button
+            type="button"
+            onClick={props.onToggleFull}
+            aria-label={props.fullscreen ? '退出全屏' : '全屏'}
+            title={props.fullscreen ? '退出全屏（F11 / Esc）' : '全屏（F11）'}
+            className="dock-btn hidden rounded-full p-2 text-ink-faint transition hover:text-ink sm:block"
+          >
+            {props.fullscreen ? (
+              <FullscreenExitIcon width={15} height={15} />
+            ) : (
+              <FullscreenIcon width={15} height={15} />
+            )}
           </button>
           <button
             type="button"

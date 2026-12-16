@@ -36,7 +36,8 @@ import { CoverZoom, type CoverRect, type ZoomPhase } from './components/CoverZoo
 import { LiziStage } from './components/LiziStage';
 import { LIZI_BASE, LIZI_STAGES } from './liziStages';
 import { StartupIntro } from './components/StartupIntro';
-import { ArrowLeftIcon, ExpandIcon, SettingsIcon, MusicIcon } from './components/Icons';
+import { ArrowLeftIcon, ExpandIcon, SettingsIcon, MusicIcon, FullscreenIcon, FullscreenExitIcon } from './components/Icons';
+import { enterFullscreen, exitFullscreen, isFullscreen, onFullscreenChange } from './services/fullscreen';
 
 type Sheet = 'none' | 'library' | 'queue';
 
@@ -153,6 +154,30 @@ export default function App() {
     if (sidebarTimer.current) window.clearTimeout(sidebarTimer.current);
   }, []);
   const trialNotified = useRef(new Set<string>());
+
+  /* ---------------- 真·全屏 ---------------- */
+
+  // 整页铺满显示器：浏览器里等于 F11，Electron 桌面壳里窗口本身切全屏
+  const [fullscreen, setFullscreen] = useState(false);
+
+  useEffect(() => {
+    setFullscreen(isFullscreen());
+    // F11 / Esc / 系统手势切换全屏时同步图标状态
+    return onFullscreenChange(setFullscreen);
+  }, []);
+
+  const toggleFull = useCallback(() => {
+    void (async () => {
+      if (isFullscreen()) {
+        await exitFullscreen();
+        return;
+      }
+      const ok = await enterFullscreen();
+      if (!ok && !isFullscreen()) {
+        usePlayerStore.getState().pushNotice('这个环境不允许自动全屏，可以按 F11 手动切一下');
+      }
+    })();
+  }, []);
 
   const settings = useSettingsStore();
 
@@ -592,6 +617,17 @@ export default function App() {
         }
       }
 
+      // F11：Electron 桌面壳没有默认绑定，统一交给页面处理；浏览器里能抢到也一并切开
+      if (event.code === 'F11') {
+        event.preventDefault();
+        if (event.repeat) return;
+        void (async () => {
+          if (isFullscreen()) await exitFullscreen();
+          else await enterFullscreen();
+        })();
+        return;
+      }
+
       switch (event.code) {
         case 'ArrowUp':
           event.preventDefault();
@@ -987,6 +1023,8 @@ export default function App() {
             onToggleFavorite={toggleFavoriteCurrent}
             onOpenQueue={() => setSheet('queue')}
             onExit={exitImmersive}
+            fullscreen={fullscreen}
+            onToggleFull={toggleFull}
           />
         ) : (
           <>
@@ -1046,6 +1084,8 @@ export default function App() {
           onSeek={(v) => usePlayerStore.getState().seek(v)}
           onToggleShuffle={() => usePlayerStore.getState().toggleShuffle()}
           onOpenQueue={() => setSheet('queue')}
+          fullscreen={fullscreen}
+          onToggleFull={toggleFull}
         />
           </>
         )}
@@ -1119,6 +1159,15 @@ export default function App() {
                 : `NOW PLAYING · ${current ? '在线歌词' : '从左边选一首歌'}`}
             </p>
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={toggleFull}
+                aria-label={fullscreen ? '退出全屏' : '全屏'}
+                title={fullscreen ? '退出全屏（F11）' : '全屏（F11）'}
+                className="grid h-8 w-8 place-items-center rounded-full text-ink-faint transition hover:bg-black/[0.05] hover:text-ink"
+              >
+                {fullscreen ? <FullscreenExitIcon width={16} height={16} /> : <FullscreenIcon width={16} height={16} />}
+              </button>
               <button
                 type="button"
                 onClick={() => enterImmersive()}
