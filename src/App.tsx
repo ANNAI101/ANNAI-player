@@ -38,6 +38,11 @@ import { LIZI_BASE, LIZI_STAGES } from './liziStages';
 import { StartupIntro } from './components/StartupIntro';
 import { ArrowLeftIcon, ExpandIcon, SettingsIcon, MusicIcon, FullscreenIcon, FullscreenExitIcon } from './components/Icons';
 import { enterFullscreen, exitFullscreen, isFullscreen, onFullscreenChange } from './services/fullscreen';
+import {
+  applyDesktopPrefs,
+  onDesktopState,
+  toggleDesktopFullscreen,
+} from './services/desktopShell';
 import { buildTokens, themeStyle } from './services/themes';
 
 type Sheet = 'none' | 'library' | 'queue';
@@ -164,11 +169,24 @@ export default function App() {
   useEffect(() => {
     setFullscreen(isFullscreen());
     // F11 / Esc / 系统手势切换全屏时同步图标状态
-    return onFullscreenChange(setFullscreen);
+    const offBrowser = onFullscreenChange(setFullscreen);
+    // 桌面壳里标题栏最大化、系统手势切全屏也要同步
+    const offDesktop = onDesktopState((state) => setFullscreen(state.isFullScreen || state.isMaximized));
+    return () => {
+      offBrowser();
+      offDesktop();
+    };
   }, []);
 
   const toggleFull = useCallback(() => {
     void (async () => {
+      // 桌面壳：按设置里的全屏样式切（无边框全屏 / 有边框最大化）
+      const style = useSettingsStore.getState().fullscreenStyle;
+      const desktop = await toggleDesktopFullscreen(style);
+      if (desktop !== null) {
+        setFullscreen(desktop);
+        return;
+      }
       if (isFullscreen()) {
         await exitFullscreen();
         return;
@@ -181,6 +199,15 @@ export default function App() {
   }, []);
 
   const settings = useSettingsStore();
+
+  // 桌面壳：把窗口偏好同步给主进程（全屏方式 / 置顶 / 记忆尺寸）
+  useEffect(() => {
+    void applyDesktopPrefs({
+      fullscreenStyle: settings.fullscreenStyle,
+      alwaysOnTop: settings.alwaysOnTop,
+      rememberWindow: settings.rememberWindow,
+    });
+  }, [settings.fullscreenStyle, settings.alwaysOnTop, settings.rememberWindow]);
 
   const tracks = useLibraryStore((s) => s.tracks);
   const favorites = useLibraryStore((s) => s.favorites);
@@ -618,11 +645,16 @@ export default function App() {
         }
       }
 
-      // F11：Electron 桌面壳没有默认绑定，统一交给页面处理；浏览器里能抢到也一并切开
+      // F11：Electron 桌面壳里按设置的全屏样式走（无边框全屏 / 有边框最大化）
       if (event.code === 'F11') {
         event.preventDefault();
         if (event.repeat) return;
         void (async () => {
+          const desktop = await toggleDesktopFullscreen(useSettingsStore.getState().fullscreenStyle);
+          if (desktop !== null) {
+            setFullscreen(desktop);
+            return;
+          }
           if (isFullscreen()) await exitFullscreen();
           else await enterFullscreen();
         })();

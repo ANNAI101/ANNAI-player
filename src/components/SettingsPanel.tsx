@@ -34,6 +34,7 @@ import {
   UserIcon,
 } from './Icons';
 import { THEME_PRESETS, previewGradient } from '../services/themes';
+import { isDesktopShell, toggleDesktopFullscreen } from '../services/desktopShell';
 
 interface SettingsPanelProps {
   open: boolean;
@@ -1510,14 +1511,118 @@ function Storage() {
 
 function Desktop() {
   const notifyTrack = useSettingsStore((state) => state.notifyTrack);
+  const fullscreenStyle = useSettingsStore((state) => state.fullscreenStyle);
+  const alwaysOnTop = useSettingsStore((state) => state.alwaysOnTop);
+  const rememberWindow = useSettingsStore((state) => state.rememberWindow);
   const set = useSettingsStore((state) => state.set);
   const pushNotice = usePlayerStore((state) => state.pushNotice);
   const [permission, setPermission] = useState<string>(
     typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
   );
+  const desktop = isDesktopShell();
 
   return (
     <>
+      <Card title="窗口全屏方式">
+        <Row
+          title="全屏样式"
+          desc={
+            desktop
+              ? '按 ⛶ 或 F11 时用哪种全屏：无边框整屏铺满，或保留标题栏的窗口最大化'
+              : '只有打包后的桌面版能改窗口；网页里 ⛶ 等于浏览器 F11'
+          }
+        >
+          <Segmented
+            value={fullscreenStyle}
+            onChange={(value) => set({ fullscreenStyle: value })}
+            options={[
+              { value: 'borderless' as const, label: '无边框' },
+              { value: 'framed' as const, label: '有边框' },
+            ]}
+          />
+        </Row>
+        <Row title="立即切换" desc="按当前样式切一次，再点一次退出全屏">
+          <button
+            type="button"
+            onClick={() => {
+              void (async () => {
+                const next = await toggleDesktopFullscreen(fullscreenStyle);
+                if (next === null) {
+                  pushNotice('只有桌面版能切换窗口样式，网页里请按 F11');
+                  return;
+                }
+                pushNotice(next ? (fullscreenStyle === 'framed' ? '已最大化（有边框）' : '已进入无边框全屏') : '已退出全屏');
+              })();
+            }}
+            className="rounded-full border border-black/10 bg-white/70 px-3 py-1 text-[11px] text-ink-soft transition hover:bg-white"
+          >
+            试一下
+          </button>
+        </Row>
+        <div className="px-4 pb-4 pt-1">
+          <div className="flex items-end gap-4">
+            {[
+              {
+                id: 'borderless' as const,
+                name: '无边框全屏',
+                desc: '标题栏、任务栏一起让开',
+              },
+              {
+                id: 'framed' as const,
+                name: '有边框最大化',
+                desc: '保留系统标题栏和任务栏',
+              },
+            ].map((item) => {
+              const active = fullscreenStyle === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => set({ fullscreenStyle: item.id })}
+                  className={`flex-1 rounded-2xl border p-2 text-left transition ${
+                    active
+                      ? 'border-black/25 bg-white/80 shadow-[0_10px_26px_-20px_rgba(0,0,0,0.7)]'
+                      : 'border-black/8 bg-white/45 hover:bg-white/65'
+                  }`}
+                >
+                  <span
+                    className={`relative block h-12 overflow-hidden rounded-lg border ${
+                      active ? 'border-black/20' : 'border-black/10'
+                    } bg-[linear-gradient(135deg,#efe9df,#d9e8e0)]`}
+                  >
+                    {item.id === 'framed' ? (
+                      <span className="absolute inset-x-0 top-0 flex h-3 items-center gap-0.5 bg-white/85 px-1">
+                        <span className="h-0.5 w-0.5 rounded-full bg-black/25" />
+                        <span className="h-0.5 w-0.5 rounded-full bg-black/25" />
+                        <span className="h-0.5 w-0.5 rounded-full bg-black/25" />
+                        <span className="ml-auto flex gap-0.5">
+                          <span className="h-1 w-1 rounded-sm bg-black/20" />
+                          <span className="h-1 w-1 rounded-sm bg-black/20" />
+                        </span>
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="mt-1.5 flex items-center gap-1 text-[11px] font-medium text-ink">
+                    {item.name}
+                    {active ? <CheckIcon width={10} height={10} /> : null}
+                  </span>
+                  <span className="mt-0.5 block text-[10px] leading-snug text-ink-faint">{item.desc}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </Card>
+
+      <Card title="窗口行为">
+        <Row title="窗口置顶" desc="播放时一直盖在其他窗口上面">
+          <Toggle checked={alwaysOnTop} onChange={(value) => set({ alwaysOnTop: value })} />
+        </Row>
+        <Row title="记住窗口位置与大小" desc="下次打开回到上次的窗口位置，全屏状态也会记住" last>
+          <Toggle checked={rememberWindow} onChange={(value) => set({ rememberWindow: value })} />
+        </Row>
+      </Card>
+
       <Card title="系统通知">
         <Row
           title="切歌时弹桌面通知"
@@ -1565,7 +1670,11 @@ function Desktop() {
         </Row>
       </Card>
 
-      <Note>这个播放器是网页应用，托盘图标、开机启动这类桌面能力需要打包成桌面版才能用。</Note>
+      <Note>
+        {desktop
+          ? '窗口样式、置顶、记忆尺寸只在桌面版生效；窗口位置存在用户目录的 window-state.json 里。'
+          : '这个播放器是网页应用，托盘图标、开机启动、窗口样式这类桌面能力需要打包成桌面版才能用。'}
+      </Note>
     </>
   );
 }

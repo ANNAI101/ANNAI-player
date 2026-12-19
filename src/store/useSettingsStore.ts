@@ -155,6 +155,13 @@ export interface SettingsState {
   /* 桌面 */
   notifyTrack: boolean;
 
+  /** 桌面壳全屏方式：无边框全屏 / 有边框窗口最大化 */
+  fullscreenStyle: 'borderless' | 'framed';
+  /** 桌面窗口置顶 */
+  alwaysOnTop: boolean;
+  /** 记住窗口位置与大小 */
+  rememberWindow: boolean;
+
   /* 性能与动效 */
   motion: 'full' | 'lite';
 
@@ -208,6 +215,9 @@ export const DEFAULTS = {
   startupIntro: true,
   keys: DEFAULT_KEYS,
   notifyTrack: false,
+  fullscreenStyle: 'borderless' as 'borderless' | 'framed',
+  alwaysOnTop: false,
+  rememberWindow: true,
   motion: 'full' as 'full' | 'lite',
   themeId: DEFAULT_THEME_ID,
   themeName: THEME_PRESETS[0].name,
@@ -312,7 +322,7 @@ export const useSettingsStore = create<SettingsState>()(
     }),
     {
       name: 'annai.settings.v1',
-      version: 3,
+      version: 4,
       migrate: (persistedState, version) => {
         const state = persistedState as Partial<SettingsState>;
         // 全屏默认切换到用户指定的 #688「放心」，已有用户也仅迁移一次
@@ -349,6 +359,9 @@ export const useSettingsStore = create<SettingsState>()(
         startupIntro: state.startupIntro,
         keys: state.keys,
         notifyTrack: state.notifyTrack,
+        fullscreenStyle: state.fullscreenStyle,
+        alwaysOnTop: state.alwaysOnTop,
+        rememberWindow: state.rememberWindow,
         motion: state.motion,
         themeId: state.themeId,
         themeName: state.themeName,
