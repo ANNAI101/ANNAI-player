@@ -57,13 +57,13 @@ export function HeroStage({
           src={track.cover}
           alt=""
           aria-hidden="true"
-          className="hero__thumb absolute left-4 top-4 z-10 h-14 w-14 rounded-2xl object-cover sm:left-8 sm:top-8 sm:h-20 sm:w-20"
+          className="hero__thumb absolute left-[clamp(14px,2vh,32px)] top-[clamp(10px,2vh,30px)] z-10 h-[clamp(34px,7vh,74px)] w-[clamp(34px,7vh,74px)] rounded-2xl object-cover"
         />
       ) : null}
 
       <div
         key={`meta-${track?.id ?? 'empty'}`}
-        className={`hero__meta relative z-10 flex h-full min-h-[188px] flex-col justify-end p-5 sm:min-h-[260px] sm:p-8 sm:pr-8 ${
+        className={`hero__meta relative z-10 flex h-full flex-col justify-end p-5 sm:p-8 sm:pr-8 ${
           track ? 'pr-[116px]' : 'pr-16'
         }`}
       >

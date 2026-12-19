@@ -1148,7 +1148,7 @@ export default function App() {
           onToggleSidebar={() => toggleSidebar(!sidebarOpen)}
         />
 
-        <main className="flex min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto px-2.5 pb-[130px] pt-3 max-sm:pb-[206px] sm:gap-3 sm:px-5 sm:pb-[132px] sm:pt-4 lg:overflow-hidden">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto px-2.5 pb-[130px] pt-3 max-sm:pb-[206px] sm:gap-3 sm:px-5 sm:pb-[132px] sm:pt-4">
           <div className="flex shrink-0 items-center justify-between px-1">
             <div className="flex items-center gap-1.5 lg:hidden">
               <button
@@ -1209,7 +1209,7 @@ export default function App() {
             </section>
           ) : (
             <>
-              <div className="flex min-h-0 flex-1 flex-col">
+              <div className="flex shrink-0 flex-col">
               <HeroStage
                 track={current}
                 isPlaying={isPlaying}
@@ -1227,13 +1227,13 @@ export default function App() {
                   const added = useLibraryStore.getState().toggleFavorite(current.id);
                   usePlayerStore.getState().pushNotice(added ? '已收藏' : '已取消收藏');
                 }}
-                className="h-[200px] shrink-0 sm:h-[236px] lg:h-[280px]"
+                className="h-[clamp(168px,26vh,300px)] shrink-0"
               />
               </div>
 
               <div className="flex min-h-0 flex-1 flex-col">
               <LyricPanel
-                className="min-h-[210px] flex-1 sm:min-h-[240px]"
+                className="min-h-[clamp(130px,22vh,260px)] flex-1"
                 track={current}
                 lines={parsed?.lines ?? null}
                 activeIndex={activeIndex}

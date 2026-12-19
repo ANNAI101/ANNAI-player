@@ -41,7 +41,7 @@ export function LyricPanel({
 
   return (
     <section
-      className={`panel flex min-h-0 flex-col overflow-hidden rounded-[26px] ${className ?? ''}`}
+      className={`panel flex flex-col overflow-hidden rounded-[26px] ${className ?? ''}`}
       style={{ ['--lyric-pad' as string]: '50vh' } as CSSProperties}
     >
       {showEmptyState ? null : (
