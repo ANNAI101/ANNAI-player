@@ -1,5 +1,13 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import {
+  DEFAULT_THEME_ID,
+  THEME_PRESETS,
+  findPreset,
+  newThemeId,
+  type ThemePreset,
+  type ThemeSeeds,
+} from '../services/themes';
 
 /** 老版本把设置状态直接摊平存在 localStorage 里，persist 认不出来就整份丢掉了，
  *  这里在读取前补一层 { state, version }，让之前调好的外观 / 全屏样式能继续生效 */
@@ -150,10 +158,27 @@ export interface SettingsState {
   /* 性能与动效 */
   motion: 'full' | 'lite';
 
+  /* 主题：三颗种子色挂在最外层壳子上，整页跟着变 */
+  themeId: string;
+  themeName: string;
+  themeSeeds: ThemeSeeds;
+  /** 壁纸雾气：主题色盖在封面上的浓度 */
+  themeTint: number;
+  /** 自己保存的主题，按保存顺序排列 */
+  customThemes: ThemePreset[];
+
   set: (patch: Partial<SettingsState>) => void;
   setKey: (action: KeyAction, combo: string) => void;
   resetKeys: () => void;
   resetAll: () => void;
+
+  /* 主题操作 */
+  useTheme: (id: string) => void;
+  setThemeSeeds: (patch: Partial<ThemeSeeds>) => void;
+  setThemeTint: (value: number) => void;
+  saveTheme: (name: string) => void;
+  deleteTheme: (id: string) => void;
+  resetTheme: () => void;
 }
 
 export const DEFAULTS = {
@@ -184,6 +209,11 @@ export const DEFAULTS = {
   keys: DEFAULT_KEYS,
   notifyTrack: false,
   motion: 'full' as 'full' | 'lite',
+  themeId: DEFAULT_THEME_ID,
+  themeName: THEME_PRESETS[0].name,
+  themeSeeds: THEME_PRESETS[0].seeds,
+  themeTint: THEME_PRESETS[0].look.tint,
+  customThemes: [] as ThemePreset[],
 };
 
 export const useSettingsStore = create<SettingsState>()(
@@ -205,12 +235,84 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       resetAll() {
-        set({ ...DEFAULTS, keys: { ...DEFAULT_KEYS } });
+        set({ ...DEFAULTS, keys: { ...DEFAULT_KEYS }, themeSeeds: { ...DEFAULTS.themeSeeds } });
+      },
+
+      /* ---- 主题 ---- */
+
+      useTheme(id) {
+        const current = get();
+        const found = findPreset(id) ?? current.customThemes.find((item) => item.id === id);
+        if (!found) return;
+        set({
+          themeId: found.id,
+          themeName: found.name,
+          themeSeeds: { ...found.seeds },
+          themeTint: found.look.tint,
+          // 主题自带一整套外观参数，一次性换掉，避免「换了底色但壁纸还是上一个」
+          accentMode: found.look.accentMode,
+          accentColor: found.look.accentColor,
+          wallpaper: found.look.wallpaper,
+          wallpaperBlur: found.look.wallpaperBlur,
+          wallpaperDrift: found.look.wallpaperDrift,
+          sparkles: found.look.sparkles,
+        });
+      },
+
+      setThemeSeeds(patch) {
+        set({ themeSeeds: { ...get().themeSeeds, ...patch } });
+      },
+
+      setThemeTint(value) {
+        set({ themeTint: Math.min(1, Math.max(0, value)) });
+      },
+
+      saveTheme(name) {
+        const current = get();
+        const label = name.trim() || `我的主题 ${current.customThemes.length + 1}`;
+        const preset: ThemePreset = {
+          id: newThemeId(),
+          name: label,
+          hint: '自定义',
+          seeds: { ...current.themeSeeds },
+          look: {
+            accentMode: current.accentMode,
+            accentColor: current.accentColor,
+            wallpaper: current.wallpaper,
+            wallpaperBlur: current.wallpaperBlur,
+            wallpaperDrift: current.wallpaperDrift,
+            sparkles: current.sparkles,
+            tint: current.themeTint,
+          },
+        };
+        set({
+          customThemes: [...current.customThemes, preset],
+          themeId: preset.id,
+          themeName: preset.name,
+        });
+      },
+
+      deleteTheme(id) {
+        const current = get();
+        set({ customThemes: current.customThemes.filter((item) => item.id !== id) });
+        if (current.themeId === id) {
+          const base = findPreset(DEFAULT_THEME_ID) ?? THEME_PRESETS[0];
+          set({
+            themeId: base.id,
+            themeName: base.name,
+            themeSeeds: { ...base.seeds },
+            themeTint: base.look.tint,
+          });
+        }
+      },
+
+      resetTheme() {
+        get().useTheme((findPreset(DEFAULT_THEME_ID) ?? THEME_PRESETS[0]).id);
       },
     }),
     {
       name: 'annai.settings.v1',
-      version: 2,
+      version: 3,
       migrate: (persistedState, version) => {
         const state = persistedState as Partial<SettingsState>;
         // 全屏默认切换到用户指定的 #688「放心」，已有用户也仅迁移一次
@@ -248,6 +350,11 @@ export const useSettingsStore = create<SettingsState>()(
         keys: state.keys,
         notifyTrack: state.notifyTrack,
         motion: state.motion,
+        themeId: state.themeId,
+        themeName: state.themeName,
+        themeSeeds: state.themeSeeds,
+        themeTint: state.themeTint,
+        customThemes: state.customThemes,
       }),
     },
   ),

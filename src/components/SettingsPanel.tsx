@@ -33,6 +33,7 @@ import {
   TextIcon,
   UserIcon,
 } from './Icons';
+import { THEME_PRESETS, previewGradient } from '../services/themes';
 
 interface SettingsPanelProps {
   open: boolean;
@@ -42,6 +43,7 @@ interface SettingsPanelProps {
 }
 
 type SectionId =
+  | 'theme'
   | 'appearance'
   | 'stage'
   | 'home'
@@ -61,6 +63,7 @@ const GROUPS: Array<{ label: string; items: Array<{ id: SectionId; name: string;
   {
     label: '界面',
     items: [
+      { id: 'theme', name: '主题', icon: <SparkIcon width={14} height={14} /> },
       { id: 'appearance', name: '外观', icon: <DiscIcon width={14} height={14} /> },
       { id: 'stage', name: '播放页', icon: <MusicIcon width={14} height={14} /> },
       { id: 'home', name: '主页与歌单', icon: <LibraryIcon width={14} height={14} /> },
@@ -342,6 +345,7 @@ export function SettingsPanel({ open, onClose, onOpenConnect, onReplayIntro }: S
 
           <div className="thin-scroll min-h-0 flex-1 overflow-y-auto px-3.5 py-4 sm:px-6 sm:py-5">
             <div key={section} className={slideDir > 0 ? 'settings-slide-fwd' : 'settings-slide-back'}>
+              {section === 'theme' ? <ThemePage /> : null}
               {section === 'appearance' ? <Appearance /> : null}
               {section === 'stage' ? <StagePage /> : null}
               {section === 'home' ? <HomePage /> : null}
@@ -370,6 +374,7 @@ export function SettingsPanel({ open, onClose, onOpenConnect, onReplayIntro }: S
 
 function sectionTitle(id: SectionId) {
   const map: Record<SectionId, string> = {
+    theme: '主题',
     appearance: '外观',
     stage: '播放页',
     home: '主页与歌单',
@@ -524,6 +529,223 @@ function Note({ children }: { children: ReactNode }) {
 }
 
 /* ---------------- 各分区 ---------------- */
+
+/** 取色器：一颗色块 + 一个原生取色器，点色块直接调色 */
+function ColorPick({
+  value,
+  onChange,
+  label,
+  size = 'h-5 w-5',
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  label: string;
+  size?: string;
+}) {
+  return (
+    <label
+      className={`relative grid ${size} cursor-pointer place-items-center rounded-full ring-1 ring-black/15 transition hover:scale-110`}
+      style={{ background: value }}
+      title={label}
+    >
+      <input
+        type="color"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        aria-label={label}
+        className="sr-only"
+      />
+    </label>
+  );
+}
+
+function ThemePage() {
+  const s = useSettingsStore();
+  const [draftName, setDraftName] = useState('');
+  const accentOf = (mode: 'cover' | 'custom', color: string) => (mode === 'custom' ? color : '#c8553d');
+
+  return (
+    <>
+      <Card title="预设主题" hint={`当前：${s.themeName}`}>
+        <div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-3">
+          {THEME_PRESETS.map((item) => {
+            const active = s.themeId === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => s.useTheme(item.id)}
+                aria-pressed={active}
+                className={`rounded-2xl border p-2 text-left transition ${
+                  active
+                    ? 'border-[var(--accent)]/45 bg-white/75 shadow-[0_10px_24px_-18px_rgba(30,24,16,0.6)]'
+                    : 'border-black/[0.06] bg-white/45 hover:bg-white/70'
+                }`}
+              >
+                <span
+                  className="block h-9 w-full rounded-xl ring-1 ring-black/[0.04]"
+                  style={{
+                    background: previewGradient(
+                      item.seeds,
+                      accentOf(item.look.accentMode, item.look.accentColor),
+                    ),
+                  }}
+                />
+                <span className="mt-1.5 flex items-center gap-1">
+                  <span className="text-[11.5px] font-medium text-ink">{item.name}</span>
+                  {active ? <CheckIcon width={11} height={11} className="text-[var(--accent)]" /> : null}
+                </span>
+                <span className="mt-0.5 block text-[9.5px] leading-snug text-ink-faint">{item.hint}</span>
+              </button>
+            );
+          })}
+        </div>
+      </Card>
+
+      <Card title="微调当前主题" hint={s.themeName}>
+        <Row title="背景底色" desc="壁纸透出来的那层底，整页都受它影响">
+          <ColorPick
+            value={s.themeSeeds.veil}
+            onChange={(value) => s.setThemeSeeds({ veil: value })}
+            label="背景底色"
+          />
+        </Row>
+        <Row title="文字色" desc="次级文字与弱提示会按比例自动调淡，不用逐个改">
+          <ColorPick
+            value={s.themeSeeds.ink}
+            onChange={(value) => s.setThemeSeeds({ ink: value })}
+            label="文字色"
+          />
+        </Row>
+        <Row title="面板底色" desc="面板、播放条、弹窗的玻璃底">
+          <ColorPick
+            value={s.themeSeeds.panel}
+            onChange={(value) => s.setThemeSeeds({ panel: value })}
+            label="面板底色"
+          />
+        </Row>
+        <Row title="强调色" desc="进度条、按钮、当前歌词用的颜色">
+          <div className="flex items-center gap-1.5">
+            {SWATCHES.map((color) => (
+              <button
+                key={color}
+                type="button"
+                aria-label={`颜色 ${color}`}
+                onClick={() => s.set({ accentColor: color, accentMode: 'custom' })}
+                className={`h-5 w-5 rounded-full transition ${
+                  s.accentColor.toLowerCase() === color && s.accentMode === 'custom'
+                    ? 'ring-2 ring-ink/40 ring-offset-1'
+                    : 'hover:scale-110'
+                }`}
+                style={{ background: color }}
+              />
+            ))}
+            <ColorPick
+              value={s.accentColor}
+              onChange={(value) => s.set({ accentColor: value, accentMode: 'custom' })}
+              label="自定义强调色"
+            />
+          </div>
+        </Row>
+        <Row title="壁纸雾气" desc="往右主题色压过封面、整页更统一；往左更透出封面原色" last>
+          <div className="w-36">
+            <Slider
+              value={Math.round(s.themeTint * 100)}
+              min={0}
+              max={100}
+              step={5}
+              onChange={(value) => s.setThemeTint(value / 100)}
+              label="壁纸雾气"
+              format={(value) => `${value}%`}
+            />
+          </div>
+        </Row>
+      </Card>
+
+      <Card title="我的主题" hint={s.customThemes.length ? `${s.customThemes.length} 个` : undefined}>
+        {s.customThemes.length ? (
+          <div className="divide-y divide-black/[0.045]">
+            {s.customThemes.map((item) => {
+              const active = s.themeId === item.id;
+              return (
+                <div key={item.id} className="flex items-center gap-2.5 px-3.5 py-2.5">
+                  <span
+                    className="h-7 w-12 shrink-0 rounded-lg ring-1 ring-black/[0.05]"
+                    style={{
+                      background: previewGradient(
+                        item.seeds,
+                        accentOf(item.look.accentMode, item.look.accentColor),
+                      ),
+                    }}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[12px] text-ink">{item.name}</span>
+                    <span className="block text-[9.5px] text-ink-faint">
+                      {active ? '正在使用' : '点应用切换'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => s.useTheme(item.id)}
+                    disabled={active}
+                    className="rounded-full bg-[var(--accent)] px-2.5 py-1 text-[10.5px] text-white transition disabled:opacity-40"
+                  >
+                    应用
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => s.deleteTheme(item.id)}
+                    aria-label={`删除主题 ${item.name}`}
+                    className="grid h-6 w-6 place-items-center rounded-full text-ink-faint transition hover:bg-black/[0.05] hover:text-ink"
+                  >
+                    <CloseIcon width={12} height={12} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="px-3.5 py-3 text-[10.5px] text-ink-faint">
+            还没存过自己的主题。挑一个预设、调好颜色，再点下面的「保存」。
+          </p>
+        )}
+      </Card>
+
+      <Card title="保存当前主题">
+        <Row title="存成我的主题" desc="三颗种子色 + 强调色 + 壁纸参数一起存" last>
+          <div className="flex items-center gap-1.5">
+            <input
+              value={draftName}
+              onChange={(event) => setDraftName(event.target.value)}
+              placeholder="起个名字"
+              aria-label="主题名字"
+              className="w-24 rounded-full border border-black/10 bg-white/70 px-2.5 py-1 text-[11px] text-ink outline-none placeholder:text-ink-faint"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                s.saveTheme(draftName);
+                setDraftName('');
+              }}
+              className="rounded-full bg-[var(--accent)] px-3 py-1 text-[11px] text-white transition hover:opacity-90"
+            >
+              保存
+            </button>
+            <button
+              type="button"
+              onClick={() => s.resetTheme()}
+              className="rounded-full border border-black/10 px-2.5 py-1 text-[11px] text-ink-soft transition hover:text-ink"
+            >
+              还原默认
+            </button>
+          </div>
+        </Row>
+      </Card>
+
+      <Note>主题存在本机（localStorage）。桌面版和浏览器是两份存储，各调各的。</Note>
+    </>
+  );
+}
 
 function Appearance() {
   const s = useSettingsStore();

@@ -38,6 +38,7 @@ import { LIZI_BASE, LIZI_STAGES } from './liziStages';
 import { StartupIntro } from './components/StartupIntro';
 import { ArrowLeftIcon, ExpandIcon, SettingsIcon, MusicIcon, FullscreenIcon, FullscreenExitIcon } from './components/Icons';
 import { enterFullscreen, exitFullscreen, isFullscreen, onFullscreenChange } from './services/fullscreen';
+import { buildTokens, themeStyle } from './services/themes';
 
 type Sheet = 'none' | 'library' | 'queue';
 
@@ -791,6 +792,10 @@ export default function App() {
   };
 
   const shellStyle = {
+    // 主题色板：整页底色 / 文字 / 面板都从这三颗种子色推出来
+    ...themeStyle(buildTokens(settings.themeSeeds)),
+    // 壁纸是半透明的，这层底色才是它「透」出来的那片底
+    backgroundColor: settings.themeSeeds.veil,
     '--accent': accent,
     '--accent-ink': `color-mix(in srgb, ${accent} 55%, #17140f)`,
     '--lyric-scale': String(settings.lyricScale),
@@ -918,6 +923,7 @@ export default function App() {
           blur={settings.wallpaperBlur}
           drift={settings.wallpaperDrift}
           sparkles={settings.sparkles}
+          tint={settings.themeTint}
         />
       )}
 

@@ -51,7 +51,7 @@
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  background: #ece8e0;
+  background: var(--color-veil, #ece8e0);
 }
 
 .ambient__covers {
@@ -186,7 +186,12 @@
   inset: 0;
   background:
     radial-gradient(120% 70% at 50% -12%, rgba(255, 255, 255, 0.04) 0%, transparent 58%),
-    linear-gradient(180deg, rgba(253, 251, 247, 0.04) 0%, rgba(252, 250, 246, 0.09) 42%, rgba(250, 248, 243, 0.16) 100%);
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-veil, #fdfbf7) 10%, transparent) 0%,
+      color-mix(in srgb, var(--color-veil, #fcfaf6) 22%, transparent) 42%,
+      color-mix(in srgb, var(--color-veil, #faf8f3) 34%, transparent) 100%
+    );
 }
 
 /* 沉浸模式：壁纸更浓，把封面推到前面 */
@@ -202,7 +207,12 @@
 .ambient--immersive .ambient__scrim {
   background:
     radial-gradient(120% 70% at 50% -10%, rgba(255, 255, 255, 0.16) 0%, transparent 62%),
-    linear-gradient(180deg, rgba(253, 251, 247, 0.34) 0%, rgba(252, 250, 246, 0.44) 46%, rgba(250, 248, 243, 0.62) 100%);
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-veil, #fdfbf7) 34%, transparent) 0%,
+      color-mix(in srgb, var(--color-veil, #fcfaf6) 44%, transparent) 46%,
+      color-mix(in srgb, var(--color-veil, #faf8f3) 62%, transparent) 100%
+    );
 }
 
 /* 缓慢漂浮的细碎光点，给静态页面一点生气 */
@@ -250,13 +260,17 @@
 
 /* ============ 毛玻璃 ============ */
 .glass {
-  background: rgba(255, 255, 255, 0.86);
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: var(--panel-a, rgba(255, 255, 255, 0.86));
+  border: 1px solid var(--panel-line, rgba(255, 255, 255, 0.9));
   box-shadow: 0 24px 60px -42px rgba(40, 32, 20, 0.5);
 }
 
 .glass-deep {
-  background: linear-gradient(180deg, #fdfbf7, #f8f5ef);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-veil, #fdfbf7) 45%, #ffffff),
+    color-mix(in srgb, var(--color-veil, #f8f5ef) 62%, #ffffff)
+  );
   border-color: rgba(0, 0, 0, 0.07);
   box-shadow: 0 40px 90px -60px rgba(30, 24, 16, 0.55);
 }
@@ -266,8 +280,8 @@
    主内容层不绘制，表现为「主视觉和歌词整块消失」，换成半透明渐变同样有玻璃感 */
 .panel {
   position: relative;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 255, 255, 0.7));
-  border: 1px solid rgba(255, 255, 255, 0.88);
+  background: linear-gradient(180deg, var(--panel-a, rgba(255, 255, 255, 0.86)), var(--panel-b, rgba(255, 255, 255, 0.7)));
+  border: 1px solid var(--panel-line, rgba(255, 255, 255, 0.88));
   box-shadow:
     0 40px 90px -62px rgba(34, 26, 16, 0.55),
     0 0 0 1px rgba(29, 26, 22, 0.03),
@@ -532,8 +546,8 @@ footer.dock-footer {
 
 .dock {
   position: relative;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.82));
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  background: linear-gradient(180deg, var(--dock-a, rgba(255, 255, 255, 0.92)), var(--dock-b, rgba(255, 255, 255, 0.82)));
+  border: 1px solid var(--dock-line, rgba(255, 255, 255, 0.9));
   box-shadow:
     0 30px 70px -34px rgba(34, 26, 16, 0.42),
     0 2px 10px rgba(34, 26, 16, 0.04),
@@ -2117,6 +2131,18 @@ footer.dock-footer {
   );
 }
 
+/* 主题雾气：把主题底色盖在封面糊底上，整套配色才压得住照片 */
+.ambient__tint {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-veil, #f4f1ec) 90%, transparent) 0%,
+    color-mix(in srgb, var(--color-veil, #f4f1ec) 100%, transparent) 100%
+  );
+  transition: opacity 420ms ease;
+}
+
 /* 一层极淡的斜向虹彩 film，让壁纸像隔着一层彩色玻璃 */
 .ambient__scrim::after {
   content: '';
@@ -2139,8 +2165,8 @@ footer.dock-footer {
   background:
     radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--accent) 13%, transparent), transparent 60%),
     radial-gradient(90% 80% at 0% 100%, color-mix(in srgb, #a18cd1 7%, transparent), transparent 62%),
-    linear-gradient(150deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.7) 58%, rgba(255, 255, 255, 0.82));
-  border: 1px solid rgba(255, 255, 255, 0.94);
+    linear-gradient(150deg, var(--panel-a, rgba(255, 255, 255, 0.9)), var(--panel-b, rgba(255, 255, 255, 0.7)) 58%, var(--panel-a, rgba(255, 255, 255, 0.82)));
+  border: 1px solid var(--panel-line, rgba(255, 255, 255, 0.94));
   box-shadow:
     0 42px 96px -60px rgba(34, 26, 16, 0.55),
     0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent),
@@ -2187,8 +2213,8 @@ footer.dock-footer {
   background:
     radial-gradient(110% 130% at 0% 50%, color-mix(in srgb, var(--accent) 11%, transparent), transparent 55%),
     radial-gradient(90% 120% at 100% 0%, color-mix(in srgb, #a18cd1 6%, transparent), transparent 58%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.82));
-  border: 1px solid rgba(255, 255, 255, 0.96);
+    linear-gradient(180deg, var(--dock-a, rgba(255, 255, 255, 0.94)), var(--dock-b, rgba(255, 255, 255, 0.82)));
+  border: 1px solid var(--dock-line, rgba(255, 255, 255, 0.96));
   box-shadow:
     0 34px 76px -36px rgba(34, 26, 16, 0.46),
     0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent),
@@ -2291,7 +2317,7 @@ footer.dock-footer {
 .glass {
   background:
     radial-gradient(100% 140% at 0% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 60%),
-    linear-gradient(150deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.8));
+    linear-gradient(150deg, var(--panel-a, rgba(255, 255, 255, 0.94)), var(--panel-b, rgba(255, 255, 255, 0.8)));
   box-shadow:
     0 20px 44px -24px rgba(34, 26, 16, 0.5),
     0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent),

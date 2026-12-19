@@ -16,6 +16,8 @@ interface AmbientBackdropProps {
   drift?: 'off' | 'slow' | 'normal';
   /** 是否显示漂浮光点 */
   sparkles?: boolean;
+  /** 0–1：壁纸上再盖一层主题底色雾气，让整套配色压过封面本身的颜色 */
+  tint?: number;
 }
 
 /**
@@ -33,6 +35,7 @@ export function AmbientBackdrop({
   blur = 58,
   drift = 'normal',
   sparkles = true,
+  tint = 0,
 }: AmbientBackdropProps) {
   const [layers, setLayers] = useState<{ key: string; cover: string }[]>(() =>
     cover ? [{ key: 'init', cover }] : [],
@@ -98,6 +101,7 @@ export function AmbientBackdrop({
       </div>
 
       <div className="ambient__scrim" />
+      {tint > 0 ? <div className="ambient__tint" style={{ opacity: tint }} /> : null}
       <div className="ambient__grain" />
     </div>
   );
