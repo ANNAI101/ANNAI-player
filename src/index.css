@@ -525,6 +525,33 @@ footer.dock-footer {
 
 /* ============ 底部悬浮播放条 ============ */
 /* 宽屏下把播放条让到主内容区里，与卡片左右边缘对齐（左侧栏展开 344 + 图标栏 68 + 主区 20，收起 68 + 20） */
+/* 桌面/平板：图标栏 68 + 主区左内边距 20 = 88，播放条左边与卡片对齐，绝不压到左侧图标栏 */
+@media (min-width: 640px) {
+  footer.dock-footer[data-inset="closed"] {
+    padding-left: 88px;
+    padding-right: 20px;
+    justify-content: flex-start;
+  }
+
+  footer.dock-footer[data-inset="closed"] .dock {
+    max-width: none;
+  }
+}
+
+/* 宽屏展开歌单时再让 344（左侧栏 344 + 图标栏 68 + 主区 20 = 432） */
+@media (min-width: 640px) and (max-width: 1023.98px) {
+  /* 中小窗口没有左侧歌单栏，即便 sidebarOpen 也只让出图标栏 */
+  footer.dock-footer[data-inset="open"] {
+    padding-left: 88px;
+    padding-right: 20px;
+    justify-content: flex-start;
+  }
+
+  footer.dock-footer[data-inset="open"] .dock {
+    max-width: none;
+  }
+}
+
 @media (min-width: 1024px) {
   footer.dock-footer[data-inset="open"] {
     padding-left: 432px;
@@ -532,14 +559,7 @@ footer.dock-footer {
     justify-content: flex-start;
   }
 
-  footer.dock-footer[data-inset="closed"] {
-    padding-left: 88px;
-    padding-right: 20px;
-    justify-content: flex-start;
-  }
-
-  footer.dock-footer[data-inset="open"] .dock,
-  footer.dock-footer[data-inset="closed"] .dock {
+  footer.dock-footer[data-inset="open"] .dock {
     max-width: none;
   }
 }
