@@ -171,7 +171,9 @@ export default function App() {
     // F11 / Esc / 系统手势切换全屏时同步图标状态
     const offBrowser = onFullscreenChange(setFullscreen);
     // 桌面壳里标题栏最大化、系统手势切全屏也要同步
-    const offDesktop = onDesktopState((state) => setFullscreen(state.isFullScreen || state.isMaximized));
+    const offDesktop = onDesktopState((state) =>
+      setFullscreen(state.isFullScreen || state.isMaximized || Boolean(state.isExpanded)),
+    );
     return () => {
       offBrowser();
       offDesktop();

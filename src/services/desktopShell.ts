@@ -13,6 +13,8 @@ export type FullscreenStyle = 'borderless' | 'framed';
 export interface DesktopWindowState {
   isFullScreen: boolean;
   isMaximized: boolean;
+  /** 是否处于我们切出来的全屏/最大化流程里（Windows 从全屏回来后状态位不可靠） */
+  isExpanded?: boolean;
   prefs?: {
     fullscreenStyle?: FullscreenStyle;
     alwaysOnTop?: boolean;
@@ -69,14 +71,26 @@ export async function toggleDesktopFullscreen(style: FullscreenStyle): Promise<b
   if (!bridge) return null;
   try {
     const state = await bridge.toggleFullscreen(style);
-    return state.isFullScreen || state.isMaximized;
+    return state.isFullScreen || state.isMaximized || Boolean(state.isExpanded);
   } catch {
     return null;
   }
 }
 
-export async function exitDesktopFullscreen(): Promise<void> {
+/** 已经处于全屏/最大化时，切换成另一种全屏样式立即生效；窗口态下不动 */
+export async function applyFullscreenStyle(style: FullscreenStyle): Promise<void> {
   const bridge = desktopBridge();
+  if (!bridge) return;
+  try {
+    const state = await bridge.getState();
+    if (!state.isFullScreen && !state.isMaximized && !state.isExpanded) return;
+    await bridge.enterFullscreen(style);
+  } catch {
+    // 忽略
+  }
+}
+
+export async function exitDesktopFullscreen(): Promise<void> {  const bridge = desktopBridge();
   if (!bridge) return;
   try {
     await bridge.exitFullscreen();

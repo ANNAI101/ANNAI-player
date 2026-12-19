@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, screen, Menu } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,6 +11,26 @@ const path = require('node:path');
 
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 const PRELOAD = path.join(__dirname, 'preload.cjs');
+
+/**
+ * portable 版每次启动都会解包到新的临时目录，Electron 默认的 userData 也跟着变，
+ * 结果就是登录状态、外观设置、窗口记忆每次重启都丢。
+ * 这里把数据固定放到 exe 同级的 ANNAI-Data 目录，跟着 exe 走。
+ */
+function pinPortableUserData() {
+  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
+  if (!portableDir) return;
+  const target = path.join(portableDir, 'ANNAI-Data');
+  try {
+    fs.mkdirSync(target, { recursive: true });
+    fs.accessSync(target, fs.constants.W_OK);
+    app.setPath('userData', target);
+  } catch {
+    // 目录不可写（比如放在只读盘）就退回默认位置，至少不崩
+  }
+}
+
+pinPortableUserData();
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -120,11 +140,12 @@ function writeState(patch) {
 
 function windowState() {
   if (!win || win.isDestroyed()) {
-    return { isFullScreen: false, isMaximized: false, prefs };
+    return { isFullScreen: false, isMaximized: false, isExpanded: false, prefs };
   }
   return {
     isFullScreen: win.isFullScreen(),
     isMaximized: win.isMaximized(),
+    isExpanded: isExpanded(),
     prefs,
   };
 }
@@ -136,8 +157,31 @@ function broadcastState() {
 }
 
 /** 有边框全屏 = 原生最大化（保留标题栏和任务栏）；无边框全屏 = 真全屏（标题栏、任务栏一起让开） */
+let restoreState = null;
+
+function rememberWindow() {
+  if (!win || win.isDestroyed() || restoreState) return;
+  restoreState = {
+    maximized: win.isMaximized(),
+    bounds: win.getBounds(),
+  };
+}
+
+function restoreWindow() {
+  const saved = restoreState;
+  restoreState = null;
+  if (!win || win.isDestroyed()) return;
+  if (saved?.maximized) {
+    win.maximize();
+    return;
+  }
+  win.unmaximize();
+  if (saved?.bounds) win.setBounds(saved.bounds);
+}
+
 function enterFull(style) {
   if (!win || win.isDestroyed()) return windowState();
+  rememberWindow();
   if (style === 'framed') {
     if (win.isFullScreen()) win.setFullScreen(false);
     win.maximize();
@@ -151,8 +195,13 @@ function enterFull(style) {
 function exitFull() {
   if (!win || win.isDestroyed()) return windowState();
   if (win.isFullScreen()) win.setFullScreen(false);
-  if (win.isMaximized()) win.unmaximize();
+  restoreWindow();
   return windowState();
+}
+
+function isExpanded() {
+  if (!win || win.isDestroyed()) return false;
+  return Boolean(restoreState) || win.isFullScreen() || win.isMaximized();
 }
 
 function clampBounds(bounds) {
@@ -194,18 +243,27 @@ async function createWindow() {
 
   await win.loadURL(`http://127.0.0.1:${port}/`);
 
-  if (saved.mode === 'fullscreen' && saved.fullscreenStyle === 'framed') win.maximize();
-  else if (saved.mode === 'fullscreen') win.setFullScreen(true);
+  // 按上次的窗口状态还原：全屏（按上次的全屏样式）/ 最大化 / 普通窗口
+  if (saved.mode === 'fullscreen') {
+    // 全屏样式以渲染层同步过来的 prefs 为准，state 里的只做兜底
+    const style = prefs.fullscreenStyle || saved.fullscreenStyle || 'borderless';
+    if (style === 'framed') win.maximize();
+    else win.setFullScreen(true);
+  } else if (saved.mode === 'maximized') {
+    win.maximize();
+  }
   if (prefs.alwaysOnTop) win.setAlwaysOnTop(true);
 
   for (const event of ['enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize']) {
     win.on(event, () => {
       broadcastState();
-      if (prefs.rememberWindow) {
-        writeState({
-          mode: win.isFullScreen() || win.isMaximized() ? 'fullscreen' : 'windowed',
-          fullscreenStyle: win.isFullScreen() ? 'borderless' : 'framed',
-        });
+      if (!prefs.rememberWindow) return;
+      if (win.isFullScreen()) {
+        writeState({ mode: 'fullscreen', fullscreenStyle: 'borderless' });
+      } else if (win.isMaximized()) {
+        writeState({ mode: 'maximized', fullscreenStyle: 'framed' });
+      } else {
+        writeState({ mode: 'windowed', bounds: win.getBounds() });
       }
     });
   }
@@ -223,6 +281,16 @@ async function createWindow() {
 
   win.on('closed', () => {
     win = null;
+  });
+
+  // F11 直接在主进程接管：按设置走无边框全屏 / 有边框最大化，
+  // 这样即使焦点在输入框、或者页面的 keydown 被输入法吃掉，也一定能切。
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.isAutoRepeat) return;
+    if (input.key === 'F11') {
+      event.preventDefault();
+      toggleWindowFull();
+    }
   });
 
   // 外链一律交给系统浏览器，窗口内不做站外跳转
@@ -261,11 +329,13 @@ ipcMain.handle('win:enter-fullscreen', (_event, style) => {
 
 ipcMain.handle('win:exit-fullscreen', () => exitFull());
 
-ipcMain.handle('win:toggle-fullscreen', (_event, style) => {
+ipcMain.handle('win:toggle-fullscreen', (_event, style) => toggleWindowFull(style));
+
+function toggleWindowFull(style) {
   if (!win || win.isDestroyed()) return windowState();
-  if (win.isFullScreen() || win.isMaximized()) return exitFull();
-  return enterFull(style === 'framed' ? 'framed' : 'borderless');
-});
+  if (isExpanded()) return exitFull();
+  return enterFull((style || prefs.fullscreenStyle) === 'framed' ? 'framed' : 'borderless');
+}
 
 ipcMain.handle('win:set-always-on-top', (_event, value) => {
   prefs.alwaysOnTop = Boolean(value);
@@ -295,6 +365,11 @@ app.setAppUserModelId('com.annai.player');
 app.whenReady().then(() => {
   const saved = readState();
   if (saved.prefs && typeof saved.prefs === 'object') prefs = { ...prefs, ...saved.prefs };
+
+  // 默认菜单里的 “Toggle Full Screen” 抢了 F11 这个加速键，会把无边框全屏强行拉成
+  // 系统全屏，页面的 F11 逻辑（按设置走无边框全屏 / 有边框最大化）就失效了。
+  // 直接去掉应用菜单：F11 交给页面自己处理，标题栏按钮仍然可用。
+  Menu.setApplicationMenu(null);
 
   createWindow();
   app.on('activate', () => {

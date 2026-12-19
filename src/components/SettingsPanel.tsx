@@ -34,7 +34,7 @@ import {
   UserIcon,
 } from './Icons';
 import { THEME_PRESETS, previewGradient } from '../services/themes';
-import { isDesktopShell, toggleDesktopFullscreen } from '../services/desktopShell';
+import { applyFullscreenStyle, isDesktopShell, toggleDesktopFullscreen } from '../services/desktopShell';
 
 interface SettingsPanelProps {
   open: boolean;
@@ -1520,6 +1520,11 @@ function Desktop() {
     typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
   );
   const desktop = isDesktopShell();
+  const chooseStyle = (value: 'borderless' | 'framed') => {
+    set({ fullscreenStyle: value });
+    // 已经在全屏/最大化的话，立刻换成新样式，不用再点一次
+    void applyFullscreenStyle(value);
+  };
 
   return (
     <>
@@ -1534,7 +1539,7 @@ function Desktop() {
         >
           <Segmented
             value={fullscreenStyle}
-            onChange={(value) => set({ fullscreenStyle: value })}
+            onChange={(value) => chooseStyle(value)}
             options={[
               { value: 'borderless' as const, label: '无边框' },
               { value: 'framed' as const, label: '有边框' },
@@ -1578,7 +1583,7 @@ function Desktop() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => set({ fullscreenStyle: item.id })}
+                  onClick={() => chooseStyle(item.id)}
                   className={`flex-1 rounded-2xl border p-2 text-left transition ${
                     active
                       ? 'border-black/25 bg-white/80 shadow-[0_10px_26px_-20px_rgba(0,0,0,0.7)]'
